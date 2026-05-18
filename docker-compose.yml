@@ -1,23 +1,9 @@
-# OpenWA - Docker Compose Configuration
-# Smart Orchestration with Profiles
+# OpenWA - Production Docker Compose (hardened)
+# Usage:
+#   docker compose --profile postgres --profile redis up -d
+#   docker compose --profile with-dashboard up -d
 
 services:
-  # ===== CORE: Traefik Reverse Proxy =====
-  traefik:
-    image: traefik:v3.0
-    container_name: openwa-traefik
-    profiles: ['with-proxy', 'full']
-    restart: unless-stopped
-    ports:
-      - '127.0.0.1:${DASHBOARD_PORT:-2886}:80'
-      - '127.0.0.1:8080:8080' # Traefik dashboard
-    volumes:
-      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
-      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
-    labels:
-      - 'com.openwa.service=proxy'
-      - 'com.openwa.core=true'
-
   # ===== CORE: OpenWA Backend API =====
   openwa-api:
     build:
@@ -25,54 +11,51 @@ services:
       dockerfile: Dockerfile
     container_name: openwa-api
     restart: unless-stopped
-    ports:
-      - '127.0.0.1:${API_PORT:-2785}:2785'
     expose:
       - '2785'
+    env_file:
+      - .env
     environment:
-      # Core
-      - NODE_ENV=${NODE_ENV:-production}
-      - PORT=2785
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-      # Database
-      - DATABASE_TYPE=${DATABASE_TYPE:-sqlite}
-      - DATABASE_NAME=${DATABASE_NAME:-/app/data/openwa.sqlite}
-      - DATABASE_HOST=${DATABASE_HOST:-postgres}
-      - DATABASE_PORT=${DATABASE_PORT:-5432}
-      - DATABASE_USERNAME=${DATABASE_USERNAME:-openwa}
-      - DATABASE_PASSWORD=${DATABASE_PASSWORD:-openwa}
-      - DATABASE_SYNCHRONIZE=${DATABASE_SYNCHRONIZE:-false}
-      # Engine
-      - ENGINE_TYPE=${ENGINE_TYPE:-whatsapp-web.js}
-      - SESSION_DATA_PATH=/app/data/sessions
-      - PUPPETEER_HEADLESS=${PUPPETEER_HEADLESS:-true}
-      - PUPPETEER_ARGS=${PUPPETEER_ARGS:---no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage,--disable-gpu}
-      # Storage
-      - STORAGE_TYPE=${STORAGE_TYPE:-local}
-      - STORAGE_LOCAL_PATH=/app/data/media
-      - S3_ENDPOINT=${S3_ENDPOINT:-http://minio:9000}
-      - S3_ACCESS_KEY=${S3_ACCESS_KEY:-minioadmin}
-      - S3_SECRET_KEY=${S3_SECRET_KEY:-minioadmin}
-      - S3_BUCKET=${S3_BUCKET:-openwa}
-      # Redis
-      - REDIS_ENABLED=${REDIS_ENABLED:-false}
-      - REDIS_HOST=${REDIS_HOST:-redis}
-      - REDIS_PORT=${REDIS_PORT:-6379}
-      # Webhook
-      - WEBHOOK_TIMEOUT=${WEBHOOK_TIMEOUT:-10000}
-      - WEBHOOK_MAX_RETRIES=${WEBHOOK_MAX_RETRIES:-3}
-      - WEBHOOK_RETRY_DELAY=${WEBHOOK_RETRY_DELAY:-5000}
-      # Rate Limit
-      - RATE_LIMIT_TTL=${RATE_LIMIT_TTL:-60}
-      - RATE_LIMIT_MAX=${RATE_LIMIT_MAX:-100}
-      # Plugins
-      - PLUGINS_ENABLED=${PLUGINS_ENABLED:-true}
-      - PLUGINS_DIR=/app/data/plugins
-      # Security
-      - API_MASTER_KEY=${API_MASTER_KEY:-}
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 2785
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      BODY_SIZE_LIMIT: ${BODY_SIZE_LIMIT:-5mb}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      DATABASE_TYPE: ${DATABASE_TYPE:-sqlite}
+      DATABASE_NAME: ${DATABASE_NAME:-/app/data/openwa.sqlite}
+      DATABASE_HOST: ${DATABASE_HOST:-postgres}
+      DATABASE_PORT: ${DATABASE_PORT:-5432}
+      DATABASE_USERNAME: ${DATABASE_USERNAME:-openwa}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+      DATABASE_SYNCHRONIZE: ${DATABASE_SYNCHRONIZE:-false}
+      ENGINE_TYPE: ${ENGINE_TYPE:-whatsapp-web.js}
+      SESSION_DATA_PATH: /app/data/sessions
+      PUPPETEER_HEADLESS: ${PUPPETEER_HEADLESS:-true}
+      PUPPETEER_ARGS: ${PUPPETEER_ARGS:---no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage,--disable-gpu}
+      STORAGE_TYPE: ${STORAGE_TYPE:-local}
+      STORAGE_LOCAL_PATH: /app/data/media
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET:-openwa}
+      REDIS_ENABLED: ${REDIS_ENABLED:-false}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      WEBHOOK_TIMEOUT: ${WEBHOOK_TIMEOUT:-10000}
+      WEBHOOK_MAX_RETRIES: ${WEBHOOK_MAX_RETRIES:-3}
+      WEBHOOK_RETRY_DELAY: ${WEBHOOK_RETRY_DELAY:-5000}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET}
+      WEBHOOK_REQUIRE_SECRET: ${WEBHOOK_REQUIRE_SECRET:-true}
+      RATE_LIMIT_TTL: ${RATE_LIMIT_TTL:-60}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-100}
+      PLUGINS_ENABLED: ${PLUGINS_ENABLED:-true}
+      PLUGINS_DIR: /app/data/plugins
+      API_MASTER_KEY: ${API_MASTER_KEY}
+      ENABLE_SWAGGER: ${ENABLE_SWAGGER:-true}
     volumes:
       - openwa-data:/app/data
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./docker-compose.yml:/app/docker-compose.yml:ro
     depends_on:
       postgres:
@@ -93,11 +76,21 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+    networks:
+      - openwa-internal
+      - openwa-edge
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 2G
+        reservations:
+          cpus: '0.25'
+          memory: 512M
     labels:
       - 'com.openwa.service=api'
-      - 'com.openwa.core=true'
 
-  # ===== CORE: Dashboard Frontend =====
+  # ===== OPTIONAL: Dashboard =====
   dashboard:
     build:
       context: ./dashboard
@@ -108,20 +101,39 @@ services:
     expose:
       - '80'
     depends_on:
-      - openwa-api
+      openwa-api:
+        condition: service_healthy
+    networks:
+      - openwa-edge
     labels:
       - 'com.openwa.service=dashboard'
-      - 'com.openwa.core=true'
 
-  # ===== OPTIONAL: Built-in PostgreSQL =====
+  # ===== OPTIONAL: Traefik (legacy; prefer nginx profile) =====
+  traefik:
+    image: traefik:v3.0
+    container_name: openwa-traefik
+    profiles: ['with-proxy']
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${DASHBOARD_PORT:-2886}:80'
+      - '127.0.0.1:8080:8080'
+    volumes:
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+    networks:
+      - openwa-edge
+    labels:
+      - 'com.openwa.service=proxy-traefik'
+
+  # ===== OPTIONAL: PostgreSQL (internal network only) =====
   postgres:
     image: postgres:16-alpine
     container_name: openwa-postgres
-    profiles: ['postgres']
+    profiles: ['postgres', 'production']
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${DATABASE_USERNAME:-openwa}
-      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-openwa}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
       POSTGRES_DB: ${DATABASE_NAME:-openwa}
     volumes:
       - postgres-data:/var/lib/postgresql/data
@@ -130,29 +142,42 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    networks:
+      - openwa-internal
     labels:
       - 'com.openwa.service=database'
-      - 'com.openwa.builtin=true'
 
-  # ===== OPTIONAL: Built-in Redis =====
+  # ===== OPTIONAL: Redis (internal network only) =====
   redis:
     image: redis:7-alpine
     container_name: openwa-redis
-    profiles: ['redis']
+    profiles: ['redis', 'production']
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    command: >
+      sh -c 'if [ -n "$$REDIS_PASSWORD" ]; then
+        redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD";
+      else
+        redis-server --appendonly yes;
+      fi'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     volumes:
       - redis-data:/data
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test:
+        [
+          'CMD-SHELL',
+          'if [ -n "$REDIS_PASSWORD" ]; then redis-cli -a "$REDIS_PASSWORD" ping; else redis-cli ping; fi',
+        ]
       interval: 5s
       timeout: 3s
       retries: 5
+    networks:
+      - openwa-internal
     labels:
       - 'com.openwa.service=cache'
-      - 'com.openwa.builtin=true'
 
-  # ===== OPTIONAL: Built-in MinIO (S3-compatible) =====
+  # ===== OPTIONAL: MinIO (no host ports; API reaches via internal network) =====
   minio:
     image: minio/minio
     container_name: openwa-minio
@@ -164,17 +189,18 @@ services:
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
     volumes:
       - minio-data:/data
-    ports:
-      - '127.0.0.1:9000:9000'
-      - '127.0.0.1:9001:9001'
+    expose:
+      - '9000'
+      - '9001'
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://localhost:9000/minio/health/live']
       interval: 10s
       timeout: 5s
       retries: 3
+    networks:
+      - openwa-internal
     labels:
       - 'com.openwa.service=storage'
-      - 'com.openwa.builtin=true'
 
 volumes:
   openwa-data:
@@ -187,5 +213,10 @@ volumes:
     driver: local
 
 networks:
-  default:
-    name: openwa-network
+  openwa-internal:
+    name: openwa-internal
+    driver: bridge
+    internal: true
+  openwa-edge:
+    name: openwa-edge
+    driver: bridge
